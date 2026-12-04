@@ -1,176 +1,225 @@
 #!/usr/bin/env python3
-"""Build The Daily Ledger front page for 4 December 2026 (news-image-20261204).
-All text is typeset with PIL from verified headlines only; the hero art is a
-text-free generated woodcut illustration (Kyiv mall strike, dignified, no gore).
-Verified headlines (multi-source, 4 Dec 2026):
- 1. Russia strikes Kyiv shopping mall — third straight day of attacks, four killed.
- 2. India's Rajya Sabha passes women's reservation and delimitation bills, 177-65.
- 3. Nvidia chief Jensen Huang admits computers with Nvidia chips are being
-    smuggled to China, Senate Banking Committee grilling.
- Backup: Eisenkot on cusp of new Israel government (Japan Times)."""
+"""Typeset The Daily Ledger front page for Friday 4 December 2026.
+
+Everything on the page comes from the verified headlines listed in HEADLINES
+below (multi-source verified for 4 Dec 2026; no other news wording is used).
+The hero woodcut is a text-free generated illustration of the lead story.
+Run: python3 build_frontpage.py  ->  writes news.png (1024x1024, < 1 MiB).
+"""
 import os
-from PIL import Image, ImageDraw, ImageFont
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-W, H = 1024, 1024
-MARGIN = 34
-PAPER = (242, 234, 216)      # aged cream
-INK = (22, 18, 16)           # near-black
-RED = (139, 22, 22)          # deep red
-GOLD = (176, 141, 58)
-GOLD_LT = (214, 178, 94)
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-SERIF_BLACK = "/usr/share/fonts/truetype/noto/NotoSerifDisplay-Black.ttf"
-SERIF_BOLD = "/usr/share/fonts/truetype/noto/NotoSerifDisplay-Bold.ttf"
-SERIF = "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf"
-SERIF_IT = "/usr/share/fonts/truetype/noto/NotoSerif-Italic.ttf"
-SANS_BOLD = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
+BASE = os.path.dirname(os.path.abspath(__file__))
+HERO_PATH = os.path.join(
+    BASE, "..",
+    "media-generation-news-image-20261204-hero-0-d0431b57-d256-4e14-80a0-1f9b15fac384.png",
+)
 
-def font(path, size):
-    return ImageFont.truetype(path, size)
+PAGE = 1024
+EDGE = 34
+COLOURS = {
+    "paper": (242, 234, 216),
+    "ink": (22, 18, 16),
+    "red": (139, 22, 22),
+    "gold": (176, 141, 58),
+    "caption": (60, 50, 45),
+    "foot": (90, 75, 60),
+    "band_text": (245, 222, 170),
+}
+FONT_DIR = "/usr/share/fonts/truetype/noto"
+FONTS = {
+    "mast": ("NotoSerifDisplay-Black.ttf", 84),
+    "date": ("NotoSerifDisplay-Bold.ttf", 32),
+    "lead": ("NotoSerifDisplay-Black.ttf", 74),
+    "deck": ("NotoSerifDisplay-Bold.ttf", 27),
+    "sub": ("NotoSerifDisplay-Bold.ttf", 25),
+    "body": ("NotoSerif-Regular.ttf", 19),
+    "cap": ("NotoSerif-Italic.ttf", 17),
+    "small": ("NotoSerif-Regular.ttf", 17),
+    "foot": ("NotoSerif-Regular.ttf", 16),
+    "flag": ("NotoSans-Bold.ttf", 17),
+}
 
-def draw_center(draw, y, text, fnt, fill, x0=0, x1=W):
-    w = draw.textlength(text, font=fnt)
-    draw.text(((x0 + x1 - w) / 2, y), text, font=fnt, fill=fill)
-    return y + fnt.size
+HEADLINES = {
+    "masthead": "THE DAILY LEDGER",
+    "date": "FRIDAY,  4  DECEMBER  2026",
+    "lead_head": "KYIV MALL HIT",
+    "lead_deck": (
+        "Russia Strikes Kyiv Shopping Mall \u2014 Third Straight Day of "
+        "Attacks; Four Killed"
+    ),
+    "caption": (
+        "Smoke rises over a Kyiv shopping mall after a Russian strike, the "
+        "third straight day of attacks on the capital. Four people were killed."
+    ),
+    "columns": [
+        (
+            "INDIA PASSES WOMEN'S RESERVATION BILL",
+            "The Rajya Sabha passes the women's reservation and delimitation "
+            "bills, 177 votes to 65.",
+        ),
+        (
+            "NVIDIA CHIPS SMUGGLED TO CHINA",
+            "Chief Jensen Huang admits computers with Nvidia chips are being "
+            "smuggled to China, under grilling at the Senate Banking Committee.",
+        ),
+    ],
+    "also": "Eisenkot on the cusp of a new government in Israel.",
+    "footer": "THE DAILY LEDGER  \u2022  WORLD NEWS IN ONE PAGE  \u2022  4 DECEMBER 2026",
+}
 
-def wrap(draw, text, fnt, max_w):
-    words = text.split()
-    lines, cur = [], ""
-    for w_ in words:
-        trial = (cur + " " + w_).strip()
-        if draw.textlength(trial, font=fnt) <= max_w:
-            cur = trial
+
+def load_fonts():
+    """Return {name: ImageFont} for every entry in FONTS."""
+    out = {}
+    for name, (filename, size) in FONTS.items():
+        out[name] = ImageFont.truetype(os.path.join(FONT_DIR, filename), size)
+    return out
+
+
+def split_lines(draw, text, font, width):
+    """Greedy word wrap of text to the given pixel width."""
+    lines = []
+    current = ""
+    for word in text.split():
+        candidate = (current + " " + word).strip()
+        if draw.textlength(candidate, font=font) <= width:
+            current = candidate
         else:
-            if cur:
-                lines.append(cur)
-            cur = w_
-    if cur:
-        lines.append(cur)
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
     return lines
 
-def draw_wrapped(draw, x, y, text, fnt, fill, max_w, leading=None):
-    lh = leading or int(fnt.size * 1.28)
-    for line in wrap(draw, text, fnt, max_w):
-        draw.text((x, y), line, font=fnt, fill=fill)
-        y += lh
-    return y
 
-img = Image.new("RGB", (W, H), PAPER)
-d = ImageDraw.Draw(img)
+class Page:
+    """A 1024x1024 front page with a vertical cursor."""
 
-# --- outer frame ---
-d.rectangle([10, 10, W - 11, H - 11], outline=INK, width=3)
-d.rectangle([18, 18, W - 19, H - 19], outline=GOLD, width=1)
+    def __init__(self):
+        self.img = Image.new("RGB", (PAGE, PAGE), COLOURS["paper"])
+        self.draw = ImageDraw.Draw(self.img)
+        self.fonts = load_fonts()
+        self.y = 0
 
-y = 30
-# top line: vol / price
-f_small = font(SERIF, 17)
-d.text((MARGIN, y), "VOL. CXXXV — No. 338", font=f_small, fill=INK)
-t = "PRICE: ONE DAY'S NEWS"
-d.text((W - MARGIN - d.textlength(t, font=f_small), y), t, font=f_small, fill=INK)
-y += 26
-d.line([(MARGIN, y), (W - MARGIN, y)], fill=INK, width=1)
-y += 8
+    def rule(self, weight=1, colour="ink", gap_after=0):
+        self.draw.line(
+            [(EDGE, self.y), (PAGE - EDGE, self.y)],
+            fill=COLOURS[colour], width=weight,
+        )
+        self.y += weight + gap_after
 
-# --- masthead ---
-f_mast = font(SERIF_BLACK, 84)
-draw_center(d, y, "THE DAILY LEDGER", f_mast, INK)
-y += 92
-d.line([(MARGIN, y), (W - MARGIN, y)], fill=INK, width=2)
-y += 4
-d.line([(MARGIN, y), (W - MARGIN, y)], fill=GOLD, width=1)
-y += 10
+    def centred(self, text, font_name, colour="ink"):
+        font = self.fonts[font_name]
+        width = self.draw.textlength(text, font=font)
+        self.draw.text(((PAGE - width) / 2, self.y), text, font=font,
+                       fill=COLOURS[colour])
+        # Advance past the glyphs, not just the nominal size: a display face
+        # at 84pt draws well below y + 84, so the rule under the masthead
+        # would strike through the letters if we only advanced font.size.
+        self.y += int(font.size * 1.1)
 
-# --- date band (deep red, gold text, unmissable) ---
-band_h = 48
-d.rectangle([MARGIN, y, W - MARGIN, y + band_h], fill=RED)
-f_date = font(SERIF_BOLD, 32)
-draw_center(d, y + 8, "FRIDAY,  4  DECEMBER  2026", f_date, (245, 222, 170))
-y += band_h + 8
+    def paragraph(self, text, font_name, x, width, colour="ink", leading=None):
+        font = self.fonts[font_name]
+        step = leading or int(font.size * 1.28)
+        for line in split_lines(self.draw, text, font, width):
+            self.draw.text((x, self.y), line, font=font, fill=COLOURS[colour])
+            self.y += step
+        return self.y
 
-# --- main headline ---
-f_head = font(SERIF_BLACK, 74)
-draw_center(d, y, "KYIV MALL HIT", f_head, INK)
-y += 82
-f_deck = font(SERIF_BOLD, 27)
-y = draw_wrapped(d, MARGIN + 8, y,
-                 "Russia Strikes Kyiv Shopping Mall — Third Straight Day of Attacks; Four Killed",
-                 f_deck, INK, W - 2 * MARGIN - 16, leading=33)
-y += 6
-d.line([(MARGIN, y), (W - MARGIN, y)], fill=GOLD, width=2)
-y += 6
+    def frame(self):
+        self.draw.rectangle([10, 10, PAGE - 11, PAGE - 11],
+                            outline=COLOURS["ink"], width=3)
+        self.draw.rectangle([18, 18, PAGE - 19, PAGE - 19],
+                            outline=COLOURS["gold"], width=1)
 
-# --- hero image ---
-hero = Image.open(os.path.join(HERE, "..",
-    "media-generation-news-image-20261204-hero-0-d0431b57-d256-4e14-80a0-1f9b15fac384.png")).convert("RGB")
-print("hero size:", hero.size)
-tw, th = W - 2 * MARGIN, 300
-src_ratio = hero.width / hero.height
-tgt_ratio = tw / th
-if src_ratio > tgt_ratio:
-    nw = int(hero.height * tgt_ratio)
-    x0 = (hero.width - nw) // 2
-    hero = hero.crop((x0, 0, x0 + nw, hero.height))
-else:
-    nh = int(hero.width / tgt_ratio)
-    y0 = (hero.height - nh) // 2
-    hero = hero.crop((0, y0, hero.width, y0 + nh))
-hero = hero.resize((tw, th), Image.LANCZOS)
-img.paste(hero, (MARGIN, y))
-d.rectangle([MARGIN, y, MARGIN + tw - 1, y + th - 1], outline=INK, width=2)
-y += th + 8
+    def top_line(self):
+        small = self.fonts["small"]
+        self.draw.text((EDGE, self.y), "VOL. CXXXV \u2014 No. 338",
+                       font=small, fill=COLOURS["ink"])
+        right = "PRICE: ONE DAY'S NEWS"
+        self.draw.text((PAGE - EDGE - self.draw.textlength(right, font=small),
+                        self.y), right, font=small, fill=COLOURS["ink"])
+        self.y += 26
+        self.rule(gap_after=8)
 
-# caption
-f_cap = font(SERIF_IT, 17)
-y = draw_wrapped(d, MARGIN + 4, y,
-                 "Smoke rises over a Kyiv shopping mall after a Russian strike, the third straight day of attacks on the capital. Four people were killed.",
-                 f_cap, (60, 50, 45), W - 2 * MARGIN - 8, leading=21)
-y += 4
-d.line([(MARGIN, y), (W - MARGIN, y)], fill=INK, width=1)
-y += 8
+    def date_band(self):
+        height = 48
+        self.draw.rectangle([EDGE, self.y, PAGE - EDGE, self.y + height],
+                            fill=COLOURS["red"])
+        font = self.fonts["date"]
+        width = self.draw.textlength(HEADLINES["date"], font=font)
+        self.draw.text(((PAGE - width) / 2, self.y + 8), HEADLINES["date"],
+                       font=font, fill=COLOURS["band_text"])
+        self.y += height + 8
 
-# --- two columns ---
-col_w = (W - 2 * MARGIN - 24) // 2
-x_left = MARGIN
-x_right = MARGIN + col_w + 24
-col_top = y
-f_sub = font(SERIF_BOLD, 25)
-f_body = font(SERIF, 19)
+    def hero_block(self):
+        hero = Image.open(HERO_PATH).convert("RGB")
+        print("hero size:", hero.size)
+        box_w, box_h = PAGE - 2 * EDGE, 300
+        hero = ImageOps.fit(hero, (box_w, box_h), Image.LANCZOS)
+        self.img.paste(hero, (EDGE, self.y))
+        self.draw.rectangle([EDGE, self.y, EDGE + box_w - 1, self.y + box_h - 1],
+                            outline=COLOURS["ink"], width=2)
+        self.y += box_h + 8
 
-y1 = draw_wrapped(d, x_left, y, "INDIA PASSES WOMEN'S RESERVATION BILL", f_sub, INK, col_w, leading=30)
-y1 += 4
-y1 = draw_wrapped(d, x_left, y1,
-                  "The Rajya Sabha passes the women's reservation and delimitation bills, 177 votes to 65.",
-                  f_body, INK, col_w, leading=24)
+    def columns(self):
+        gap = 24
+        col_w = (PAGE - 2 * EDGE - gap) // 2
+        top = self.y
+        ends = []
+        for i, (head, body) in enumerate(HEADLINES["columns"]):
+            x = EDGE + i * (col_w + gap)
+            self.y = top
+            self.paragraph(head, "sub", x, col_w, leading=30)
+            self.y += 4
+            self.paragraph(body, "body", x, col_w, leading=24)
+            ends.append(self.y)
+        self.y = max(ends)
+        mid = EDGE + col_w + gap // 2
+        self.draw.line([(mid, top), (mid, self.y)], fill=COLOURS["gold"], width=1)
+        self.y += 8
+        self.rule(gap_after=8)
 
-y2 = draw_wrapped(d, x_right, y, "NVIDIA CHIPS SMUGGLED TO CHINA", f_sub, INK, col_w, leading=30)
-y2 += 4
-y2 = draw_wrapped(d, x_right, y2,
-                  "Chief Jensen Huang admits computers with Nvidia chips are being smuggled to China, under grilling at the Senate Banking Committee.",
-                  f_body, INK, col_w, leading=24)
+    def also_today(self):
+        self.draw.text((EDGE, self.y), "ALSO TODAY", font=self.fonts["flag"],
+                       fill=COLOURS["red"])
+        self.y += 24
+        self.paragraph(HEADLINES["also"], "body", EDGE, PAGE - 2 * EDGE,
+                       leading=24)
+        self.y += 8
+        self.rule(colour="gold", gap_after=8)
+        self.centred(HEADLINES["footer"], "foot", colour="foot")
 
-y = max(y1, y2)
-d.line([(MARGIN + col_w + 12, col_top), (MARGIN + col_w + 12, y)], fill=GOLD, width=1)
-y += 8
-d.line([(MARGIN, y), (W - MARGIN, y)], fill=INK, width=1)
-y += 8
+    def build(self):
+        self.frame()
+        self.y = 30
+        self.top_line()
+        self.centred(HEADLINES["masthead"], "mast")
+        self.rule(weight=2, gap_after=4)
+        self.rule(colour="gold", gap_after=10)
+        self.date_band()
+        self.centred(HEADLINES["lead_head"], "lead")
+        self.paragraph(HEADLINES["lead_deck"], "deck", EDGE + 8,
+                       PAGE - 2 * EDGE - 16, leading=33)
+        self.y += 6
+        self.rule(colour="gold", weight=2, gap_after=6)
+        self.hero_block()
+        self.paragraph(HEADLINES["caption"], "cap", EDGE + 4,
+                       PAGE - 2 * EDGE - 8, colour="caption", leading=21)
+        self.y += 4
+        self.rule(gap_after=8)
+        self.columns()
+        self.also_today()
+        print("final content bottom y:", self.y)
+        return self.img
 
-# --- also today strip ---
-f_also = font(SANS_BOLD, 17)
-d.text((MARGIN, y), "ALSO TODAY", font=f_also, fill=RED)
-y += 24
-f_also_body = font(SERIF, 19)
-y = draw_wrapped(d, MARGIN, y,
-                 "Eisenkot on the cusp of a new government in Israel.",
-                 f_also_body, INK, W - 2 * MARGIN, leading=24)
-y += 8
-d.line([(MARGIN, y), (W - MARGIN, y)], fill=GOLD, width=1)
-y += 8
-f_foot = font(SERIF, 16)
-draw_center(d, y, "THE DAILY LEDGER  •  WORLD NEWS IN ONE PAGE  •  4 DECEMBER 2026", f_foot, (90, 75, 60))
 
-print("final content bottom y:", y)
-out = os.path.join(HERE, "news.png")
-img.save(out, optimize=True)
-print("saved", out, os.path.getsize(out), "bytes")
+if __name__ == "__main__":
+    page = Page()
+    front = page.build()
+    target = os.path.join(BASE, "news.png")
+    front.save(target, optimize=True)
+    print("saved", target, os.path.getsize(target), "bytes")
